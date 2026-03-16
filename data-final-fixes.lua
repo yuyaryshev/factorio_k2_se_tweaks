@@ -592,6 +592,686 @@ if simplify_recipes then
       remove_ingredient_by_name(pyroflux.expensive.ingredients, "sand")
     end
   end
+
+  local function list_has_ingredient(list, ingredient_name)
+    for _, ing in pairs(list or {}) do
+      local n = ing.name or ing[1]
+      if n == ingredient_name then
+        return true
+      end
+    end
+    return false
+  end
+
+  local function recipe_has_ingredient(recipe, ingredient_name)
+    if list_has_ingredient(recipe.ingredients, ingredient_name) then return true end
+    if recipe.normal and list_has_ingredient(recipe.normal.ingredients, ingredient_name) then return true end
+    if recipe.expensive and list_has_ingredient(recipe.expensive.ingredients, ingredient_name) then return true end
+    return false
+  end
+
+  local sulfuric_recipes = yd.findRecipes({{ results = "sulfuric-acid" }}, exp)
+  log("lod-k2se sulfuric-acid scan: found recipes=" .. tostring(#sulfuric_recipes))
+  for _, recipe in pairs(sulfuric_recipes) do
+    if recipe.name ~= "request-sulfuric-acid" then
+      local had_iron_plate = recipe_has_ingredient(recipe, "iron-plate")
+      log("lod-k2se sulfuric-acid before: " .. recipe.name .. " iron-plate=" .. tostring(had_iron_plate))
+
+      -- Keep yd syntax as requested.
+      yd.changeItemTable(recipe, "ingredients", exp)
+        .byName("iron%-plate")
+        .remove()
+
+      -- Force removal on all variants so no recipe mode keeps iron-plate.
+      remove_ingredient_by_name(recipe.ingredients, "iron-plate")
+      if recipe.normal then
+        remove_ingredient_by_name(recipe.normal.ingredients, "iron-plate")
+      end
+      if recipe.expensive then
+        remove_ingredient_by_name(recipe.expensive.ingredients, "iron-plate")
+      end
+
+      local has_iron_plate = recipe_has_ingredient(recipe, "iron-plate")
+      log("lod-k2se sulfuric-acid after: " .. recipe.name .. " iron-plate=" .. tostring(has_iron_plate))
+    end
+  end
+end
+
+---------------------------------------
+-- Optional: remove electronic components item usage
+---------------------------------------
+
+local remove_electronic_components = settings.startup["lod-k2se-remove-electronic-components"]
+  and settings.startup["lod-k2se-remove-electronic-components"].value
+
+local function merge_duplicate_item_ingredients(ingredients)
+  if not ingredients then return end
+  local index_by_key = {}
+  for i = #ingredients, 1, -1 do
+    local ing = ingredients[i]
+    local iname = ing.name or ing[1]
+    local itype = ing.type or "item"
+    if iname and itype == "item" then
+      local key = itype .. ":" .. iname
+      local existing = index_by_key[key]
+      if existing then
+        local a1 = ingredients[existing].amount or ingredients[existing][2]
+        local a2 = ing.amount or ing[2]
+        if type(a1) == "number" and type(a2) == "number" then
+          if ingredients[existing].amount ~= nil then
+            ingredients[existing].amount = a1 + a2
+          else
+            ingredients[existing][2] = a1 + a2
+          end
+          table.remove(ingredients, i)
+        end
+      else
+        index_by_key[key] = i
+      end
+    end
+  end
+end
+
+local function replace_item_ingredient(ingredients, old_name, new_name)
+  if not ingredients then return end
+  for _, ing in pairs(ingredients) do
+    local iname = ing.name or ing[1]
+    if iname == old_name then
+      if ing.name then
+        ing.name = new_name
+      else
+        ing[1] = new_name
+      end
+      ing.type = ing.type or "item"
+    end
+  end
+  merge_duplicate_item_ingredients(ingredients)
+end
+
+if remove_electronic_components and mods and mods["Krastorio2"] then
+  for _, recipe in pairs(data.raw.recipe or {}) do
+    local replacement_name = (recipe.name == "advanced-circuit") and "plastic-bar" or "advanced-circuit"
+    replace_item_ingredient(recipe.ingredients, "kr-electronic-components", replacement_name)
+    if recipe.normal then
+      replace_item_ingredient(recipe.normal.ingredients, "kr-electronic-components", replacement_name)
+    end
+    if recipe.expensive then
+      replace_item_ingredient(recipe.expensive.ingredients, "kr-electronic-components", replacement_name)
+    end
+  end
+end
+
+---------------------------------------
+-- Optional: alternative vitamelange bloom recipes
+---------------------------------------
+
+local alt_vitamelange_bloom = settings.startup["lod-k2se-alt-vitamelange-bloom"]
+  and settings.startup["lod-k2se-alt-vitamelange-bloom"].value
+
+local debug_logging = settings.startup["lod-k2se-debug-logging"]
+  and settings.startup["lod-k2se-debug-logging"].value
+
+local function replace_nugget_with_bloom(ingredients)
+  if not ingredients then return false end
+  local changed = false
+  local before_amount = 0
+  local after_amount = 0
+  for _, ing in pairs(ingredients) do
+    local iname = ing.name or ing[1]
+    local itype = ing.type or "item"
+    if itype == "item" and iname == "se-vitamelange-nugget" then
+      local current_amount = ing.amount or ing[2] or 1
+      local new_amount = math.max(1, math.floor(current_amount * 0.5))
+      before_amount = before_amount + current_amount
+      after_amount = after_amount + new_amount
+      if ing.name then
+        ing.name = "se-vitamelange-bloom"
+        ing.amount = new_amount
+      else
+        ing[1] = "se-vitamelange-bloom"
+        ing[2] = new_amount
+      end
+      changed = true
+    end
+  end
+  return changed, before_amount, after_amount
+end
+
+if alt_vitamelange_bloom and mods and mods["space-exploration"] then
+  local target_recipes = {
+    "se-bio-sludge-from-vitamelange",
+    "biosulfur",
+  }
+
+  local function apply_bloom_overlay_icon(recipe)
+    local icons = nil
+    if recipe.icons then
+      icons = deepcopy(recipe.icons)
+    elseif recipe.icon then
+      icons = {{
+        icon = recipe.icon,
+        icon_size = recipe.icon_size or 64,
+        icon_mipmaps = recipe.icon_mipmaps
+      }}
+    else
+      icons = {}
+    end
+
+    table.insert(icons, {
+      icon = "__space-exploration-graphics__/graphics/icons/vitamelange-bloom.png",
+      icon_size = 64,
+      scale = 0.28,
+      shift = { 8, -8 },
+      draw_background = true,
+    })
+
+    recipe.icons = icons
+    recipe.icon = nil
+    recipe.icon_size = nil
+    recipe.icon_mipmaps = nil
+  end
+
+  local function create_alt_bloom_recipe(source_name)
+    local source = data.raw.recipe and data.raw.recipe[source_name]
+    if not source then
+      if debug_logging then
+        log("lod-k2se vitamelange-alt: source missing: " .. source_name)
+      end
+      return
+    end
+
+    local new_name = source_name .. "-alt-vitamelange-bloom"
+    if data.raw.recipe[new_name] then
+      if debug_logging then
+        log("lod-k2se vitamelange-alt: already exists: " .. new_name)
+      end
+      return
+    end
+
+    local new_recipe = deepcopy(source)
+    local changed = false
+    local before_amount_total = 0
+    local after_amount_total = 0
+
+    if new_recipe.normal or new_recipe.expensive then
+      if new_recipe.normal and new_recipe.normal.ingredients then
+        local c, b, a = replace_nugget_with_bloom(new_recipe.normal.ingredients)
+        changed = c or changed
+        before_amount_total = before_amount_total + b
+        after_amount_total = after_amount_total + a
+      end
+      if new_recipe.expensive and new_recipe.expensive.ingredients then
+        local c, b, a = replace_nugget_with_bloom(new_recipe.expensive.ingredients)
+        changed = c or changed
+        before_amount_total = before_amount_total + b
+        after_amount_total = after_amount_total + a
+      end
+    elseif new_recipe.ingredients then
+      local c, b, a = replace_nugget_with_bloom(new_recipe.ingredients)
+      changed = c or changed
+      before_amount_total = before_amount_total + b
+      after_amount_total = after_amount_total + a
+    end
+
+    if not changed then
+      if debug_logging then
+        log("lod-k2se vitamelange-alt: no nugget ingredient found in " .. source_name)
+      end
+      return
+    end
+
+    new_recipe.name = new_name
+    new_recipe.localised_name = {"", {"recipe-name." .. source_name}, " (Bloom)"}
+    apply_bloom_overlay_icon(new_recipe)
+    data:extend({ new_recipe })
+    add_unlock_from_source(new_name, source_name)
+
+    if debug_logging then
+      log("lod-k2se vitamelange-alt: created " .. new_name
+        .. " from " .. source_name
+        .. " nugget=" .. tostring(before_amount_total)
+        .. " bloom=" .. tostring(after_amount_total))
+    end
+  end
+
+  for _, name in pairs(target_recipes) do
+    create_alt_bloom_recipe(name)
+  end
+end
+
+---------------------------------------
+-- Optional: aeroframe pole from beryl
+---------------------------------------
+
+local aeroframe_pole_from_beryl = settings.startup["lod-k2se-aeroframe-pole-from-beryl"]
+  and settings.startup["lod-k2se-aeroframe-pole-from-beryl"].value
+
+if aeroframe_pole_from_beryl and mods and mods["space-exploration"] then
+  local pole_recipe = data.raw.recipe and data.raw.recipe["se-aeroframe-pole"]
+  if pole_recipe then
+    remove_ingredient_by_name(pole_recipe.ingredients, "iron-stick")
+    if pole_recipe.normal then
+      remove_ingredient_by_name(pole_recipe.normal.ingredients, "iron-stick")
+    end
+    if pole_recipe.expensive then
+      remove_ingredient_by_name(pole_recipe.expensive.ingredients, "iron-stick")
+    end
+  end
+
+  local cast_name = "casting-se-aeroframe-pole-beryl"
+  if not data.raw.recipe[cast_name] and data.raw.fluid and data.raw.fluid["se-molten-beryllium"] then
+    local cast_recipe = {
+      type = "recipe",
+      name = cast_name,
+      category = "casting",
+      enabled = false,
+      energy_required = 5,
+      allow_productivity = true,
+      icons = {
+        { icon = "__space-exploration-graphics__/graphics/icons/aeroframe-pole.png", icon_size = 64, shift = {2, 0} },
+        {
+          draw_background = true,
+          icon = "__space-exploration-graphics__/graphics/icons/fluid/molten-beryllium.png",
+          icon_size = 64,
+          scale = 0.25,
+          shift = { -7, -7 },
+        },
+      },
+      ingredients = {
+        { type = "fluid", name = "se-molten-beryllium", amount = 50 },
+      },
+      results = {
+        { type = "item", name = "se-aeroframe-pole", amount = 1 },
+      },
+      subgroup = "advanced-assembling",
+      order = "a[space-productivity]-a[aeroframe-pole]-z-casting",
+    }
+
+    data:extend({ cast_recipe })
+    add_unlock_from_source(cast_name, "se-aeroframe-pole")
+
+    if debug_logging then
+      log("lod-k2se aeroframe-beryl: created " .. cast_name .. " (50 molten beryllium -> 1 se-aeroframe-pole)")
+    end
+  elseif debug_logging then
+    log("lod-k2se aeroframe-beryl: casting recipe already exists or molten fluid missing")
+  end
+end
+
+---------------------------------------
+-- Optional: allow Krastorio 2 heavy rockets on normal rocket platforms
+---------------------------------------
+
+local allow_heavy_rockets = settings.startup["lod-k2se-allow-heavy-rockets"]
+  and settings.startup["lod-k2se-allow-heavy-rockets"].value
+
+local function remap_heavy_rocket_category_in_attack_parameters(attack)
+  if type(attack) ~= "table" then return end
+
+  if attack.ammo_category == "kr-heavy-rocket" then
+    attack.ammo_category = "rocket"
+  end
+
+  if type(attack.ammo_categories) == "table" then
+    for i, cat in pairs(attack.ammo_categories) do
+      if cat == "kr-heavy-rocket" then
+        attack.ammo_categories[i] = "rocket"
+      end
+    end
+  end
+
+  if type(attack.attacks) == "table" then
+    for _, sub in pairs(attack.attacks) do
+      remap_heavy_rocket_category_in_attack_parameters(sub)
+    end
+  end
+end
+
+if allow_heavy_rockets and mods and mods["Krastorio2"] then
+  -- Remap all heavy-rocket ammo to normal rocket category.
+  for _, ammo in pairs(data.raw.ammo or {}) do
+    if ammo.ammo_category == "kr-heavy-rocket" then
+      ammo.ammo_category = "rocket"
+    end
+    if type(ammo.ammo_type) == "table" and ammo.ammo_type.category == "kr-heavy-rocket" then
+      ammo.ammo_type.category = "rocket"
+    end
+  end
+
+  -- Remap all weapon attack parameters using heavy-rocket category.
+  for _, bucket in pairs(data.raw or {}) do
+    for _, proto in pairs(bucket or {}) do
+      if proto.attack_parameters then
+        remap_heavy_rocket_category_in_attack_parameters(proto.attack_parameters)
+      end
+    end
+  end
+end
+
+---------------------------------------
+-- Optional: coal from wood
+---------------------------------------
+
+local coal_from_wood = settings.startup["lod-k2se-coal-from-wood"]
+  and settings.startup["lod-k2se-coal-from-wood"].value
+
+if coal_from_wood and not data.raw.recipe["lo-coal-from-wood"] then
+  data:extend({
+    {
+      type = "recipe",
+      name = "lo-coal-from-wood",
+      category = "smelting",
+      enabled = true,
+      energy_required = 5,
+      ingredients = {
+        { type = "item", name = "wood", amount = 5 },
+      },
+      results = {
+        { type = "item", name = "coal", amount = 1 },
+      },
+      allow_productivity = true,
+    }
+  })
+end
+
+---------------------------------------
+-- Optional: double oil cracking output
+---------------------------------------
+
+local double_oil_cracking_output = settings.startup["lod-k2se-double-oil-cracking-output"]
+  and settings.startup["lod-k2se-double-oil-cracking-output"].value
+
+local function multiply_results_amount(results, factor)
+  if not results then return end
+  for _, r in pairs(results) do
+    if type(r.amount) == "number" then
+      r.amount = r.amount * factor
+    elseif type(r[2]) == "number" then
+      r[2] = r[2] * factor
+    end
+    if type(r.amount_min) == "number" then
+      r.amount_min = r.amount_min * factor
+    end
+    if type(r.amount_max) == "number" then
+      r.amount_max = r.amount_max * factor
+    end
+  end
+end
+
+if double_oil_cracking_output then
+  for _, recipe_name in pairs({ "heavy-oil-cracking", "light-oil-cracking" }) do
+    local recipe = data.raw.recipe and data.raw.recipe[recipe_name]
+    if recipe then
+      multiply_results_amount(recipe.results, 2)
+      if recipe.normal then
+        multiply_results_amount(recipe.normal.results, 2)
+      end
+      if recipe.expensive then
+        multiply_results_amount(recipe.expensive.results, 2)
+      end
+    end
+  end
+end
+
+---------------------------------------
+-- Optional: boost advanced furnaces
+---------------------------------------
+
+local boost_advanced_furnaces = settings.startup["lod-k2se-boost-advanced-furnaces"]
+  and settings.startup["lod-k2se-boost-advanced-furnaces"].value
+
+if boost_advanced_furnaces then
+  local af_plus = (data.raw["assembling-machine"] and data.raw["assembling-machine"]["advanced-furnace"])
+    or (data.raw.furnace and data.raw.furnace["advanced-furnace"])
+  if af_plus then
+    af_plus.crafting_speed = 20
+  end
+
+  local k2_af = data.raw["assembling-machine"] and data.raw["assembling-machine"]["kr-advanced-furnace"]
+  if k2_af then
+    k2_af.crafting_speed = 60
+    k2_af.module_slots = 8
+    k2_af.base_productivity = 0.8
+  end
+end
+
+---------------------------------------
+-- Optional: simplify casting recipes (recursive molten substitution, 50% discount)
+---------------------------------------
+
+local simplify_casting_recipes = settings.startup["lod-k2se-simplify-casting-recipes"]
+  and settings.startup["lod-k2se-simplify-casting-recipes"].value
+
+local function entry_name(entry)
+  return entry and (entry.name or entry[1]) or nil
+end
+
+local function entry_amount(entry)
+  if not entry then return 0 end
+  if type(entry.amount) == "number" then return entry.amount end
+  if type(entry[2]) == "number" then return entry[2] end
+  if type(entry.amount_min) == "number" and type(entry.amount_max) == "number" then
+    return (entry.amount_min + entry.amount_max) * 0.5
+  end
+  if type(entry.amount_min) == "number" then return entry.amount_min end
+  if type(entry.amount_max) == "number" then return entry.amount_max end
+  return 0
+end
+
+local function result_amount_for_item(recipe_like, item_name)
+  local total = 0
+  if recipe_like.result == item_name then
+    total = total + (recipe_like.result_count or 1)
+  end
+  for _, r in pairs(recipe_like.results or {}) do
+    local n = entry_name(r)
+    local rtype = r.type or "item"
+    if rtype == "item" and n == item_name then
+      local a = entry_amount(r)
+      local p = r.probability or 1
+      total = total + (a * p)
+    end
+  end
+  return total
+end
+
+local function choose_recipe_ingredients_and_results(recipe)
+  if recipe.normal then
+    return recipe.normal.ingredients or {}, recipe.normal.results or {}
+  end
+  return recipe.ingredients or {}, recipe.results or {}
+end
+
+local function map_total(map)
+  local s = 0
+  for _, v in pairs(map or {}) do s = s + v end
+  return s
+end
+
+if simplify_casting_recipes then
+  local casting_candidates_by_item = {}
+
+  for _, recipe in pairs(data.raw.recipe or {}) do
+    local ingredients, results = choose_recipe_ingredients_and_results(recipe)
+    local has_molten_input = false
+
+    for _, ing in pairs(ingredients or {}) do
+      local iname = entry_name(ing)
+      local itype = ing.type or "item"
+      if itype == "fluid" and iname and string.find(iname, "molten", 1, true) then
+        has_molten_input = true
+        break
+      end
+    end
+
+    if has_molten_input then
+      local products = {}
+      if recipe.result then
+        products[recipe.result] = recipe.result_count or 1
+      end
+      for _, r in pairs(results or {}) do
+        local rname = entry_name(r)
+        local rtype = r.type or "item"
+        if rtype == "item" and rname then
+          products[rname] = (products[rname] or 0) + (entry_amount(r) * (r.probability or 1))
+        end
+      end
+
+      for product_name, amount_out in pairs(products) do
+        if amount_out > 0 then
+          casting_candidates_by_item[product_name] = casting_candidates_by_item[product_name] or {}
+          table.insert(casting_candidates_by_item[product_name], {
+            recipe_name = recipe.name,
+            ingredients = deepcopy(ingredients or {}),
+            amount_out = amount_out,
+          })
+        end
+      end
+    end
+  end
+
+  local molten_cost_cache = {}
+
+  local function resolve_molten_cost_per_item(item_name, stack)
+    if molten_cost_cache[item_name] ~= nil then
+      return molten_cost_cache[item_name]
+    end
+    stack = stack or {}
+    if stack[item_name] then
+      molten_cost_cache[item_name] = false
+      return false
+    end
+
+    local candidates = casting_candidates_by_item[item_name]
+    if not candidates or #candidates == 0 then
+      molten_cost_cache[item_name] = false
+      return false
+    end
+
+    stack[item_name] = true
+    local best = nil
+    local best_total = nil
+
+    for _, cand in pairs(candidates) do
+      local molten_map = {}
+      local valid = true
+
+      for _, ing in pairs(cand.ingredients or {}) do
+        local iname = entry_name(ing)
+        local itype = ing.type or "item"
+        local iamnt = entry_amount(ing)
+
+        if iamnt > 0 then
+          if itype == "fluid" and iname and string.find(iname, "molten", 1, true) then
+            molten_map[iname] = (molten_map[iname] or 0) + iamnt
+          elseif itype == "item" and iname then
+            local sub_cost = resolve_molten_cost_per_item(iname, stack)
+            if not sub_cost then
+              valid = false
+              break
+            end
+            for fluid_name, fluid_amount in pairs(sub_cost) do
+              local discounted = math.floor(fluid_amount * iamnt * 0.5)
+              if discounted > 0 then
+                molten_map[fluid_name] = (molten_map[fluid_name] or 0) + discounted
+              end
+            end
+          else
+            valid = false
+            break
+          end
+        end
+      end
+
+      if valid and cand.amount_out and cand.amount_out > 0 then
+        local per_item = {}
+        for fluid_name, fluid_amount in pairs(molten_map) do
+          per_item[fluid_name] = fluid_amount / cand.amount_out
+        end
+        local total = map_total(per_item)
+        if best_total == nil or total < best_total then
+          best_total = total
+          best = per_item
+        end
+      end
+    end
+
+    stack[item_name] = nil
+    molten_cost_cache[item_name] = best or false
+    return molten_cost_cache[item_name]
+  end
+
+  local function add_or_increase_fluid_ingredient(ingredients, fluid_name, amount)
+    if amount <= 0 then return end
+    for _, ing in pairs(ingredients) do
+      local iname = entry_name(ing)
+      local itype = ing.type or "item"
+      if itype == "fluid" and iname == fluid_name then
+        ing.amount = (entry_amount(ing) or 0) + amount
+        ing[2] = nil
+        return
+      end
+    end
+    table.insert(ingredients, { type = "fluid", name = fluid_name, amount = amount })
+  end
+
+  local function rewrite_recipe_part_for_molten_substitution(ingredients)
+    if not ingredients then return end
+
+    local has_molten_input = false
+    for _, ing in pairs(ingredients) do
+      local iname = entry_name(ing)
+      local itype = ing.type or "item"
+      if itype == "fluid" and iname and string.find(iname, "molten", 1, true) then
+        has_molten_input = true
+        break
+      end
+    end
+    if not has_molten_input then return end
+
+    local extra_molten = {}
+    local removed_indices = {}
+
+    for idx, ing in pairs(ingredients) do
+      local iname = entry_name(ing)
+      local itype = ing.type or "item"
+      local iamnt = entry_amount(ing)
+      if itype == "item" and iname and iamnt > 0 then
+        local molten_per_item = resolve_molten_cost_per_item(iname, {})
+        if molten_per_item then
+          for fluid_name, per_item_amount in pairs(molten_per_item) do
+            local discounted = math.floor(per_item_amount * iamnt * 0.5)
+            if discounted > 0 then
+              extra_molten[fluid_name] = (extra_molten[fluid_name] or 0) + discounted
+            end
+          end
+          table.insert(removed_indices, idx)
+        end
+      end
+    end
+
+    table.sort(removed_indices, function(a, b) return a > b end)
+    for _, idx in pairs(removed_indices) do
+      table.remove(ingredients, idx)
+    end
+
+    for fluid_name, amount in pairs(extra_molten) do
+      add_or_increase_fluid_ingredient(ingredients, fluid_name, amount)
+    end
+  end
+
+  for _, recipe in pairs(data.raw.recipe or {}) do
+    if recipe.normal or recipe.expensive then
+      if recipe.normal and recipe.normal.ingredients then
+        rewrite_recipe_part_for_molten_substitution(recipe.normal.ingredients)
+      end
+      if recipe.expensive and recipe.expensive.ingredients then
+        rewrite_recipe_part_for_molten_substitution(recipe.expensive.ingredients)
+      end
+    elseif recipe.ingredients then
+      rewrite_recipe_part_for_molten_substitution(recipe.ingredients)
+    end
+  end
 end
 
 ---------------------------------------
@@ -645,6 +1325,212 @@ if remove_sand_from_casting then
       end
     elseif has_molten_fluid_input(recipe.ingredients) and has_ingot_or_plate_output(recipe, recipe.results) then
       strip_sand_from_part(recipe.ingredients)
+    end
+  end
+end
+
+---------------------------------------
+-- Optional: faster filtration facilities
+---------------------------------------
+
+local faster_filtration = settings.startup["lod-k2se-faster-filtration"]
+  and settings.startup["lod-k2se-faster-filtration"].value
+
+local function multiply_energy_usage_value(energy_usage, factor)
+  if type(energy_usage) == "number" then
+    return energy_usage * factor
+  end
+  if type(energy_usage) ~= "string" then
+    return energy_usage
+  end
+
+  local n, unit = string.match(energy_usage, "^%s*([%d%.]+)%s*([%a]+)%s*$")
+  if n and unit then
+    return tostring(tonumber(n) * factor) .. unit
+  end
+  return energy_usage
+end
+
+local function multiply_machine_speed_and_energy(entity_name, factor)
+  local machine = (data.raw["assembling-machine"] and data.raw["assembling-machine"][entity_name])
+    or (data.raw.furnace and data.raw.furnace[entity_name])
+
+  if not machine then return end
+
+  if type(machine.crafting_speed) == "number" then
+    machine.crafting_speed = machine.crafting_speed * factor
+  end
+  machine.energy_usage = multiply_energy_usage_value(machine.energy_usage, factor)
+end
+
+if faster_filtration then
+  multiply_machine_speed_and_energy("kr-filtration-plant", 10)
+  multiply_machine_speed_and_energy("se-space-decontamination-facility", 10)
+  multiply_machine_speed_and_energy("se-space-decontamination-facility-grounded", 10)
+end
+
+---------------------------------------
+-- Enriched iron -> iron dust should be crusher recipe
+---------------------------------------
+
+do
+  local enriched_iron_dust = data.raw.recipe["lo-kr-enriched-iron-to-iron-dust"]
+  if enriched_iron_dust then
+    local source_crush = data.raw.recipe["kr-crush-kr-enriched-iron"]
+    local target_category = (source_crush and source_crush.category) or "kr-void-crushing"
+    enriched_iron_dust.category = target_category
+    if enriched_iron_dust.normal then
+      enriched_iron_dust.normal.category = target_category
+    end
+    if enriched_iron_dust.expensive then
+      enriched_iron_dust.expensive.category = target_category
+    end
+  end
+end
+
+---------------------------------------
+-- Optional: remove enriched ore byproducts from EV chunk/clump recipes
+---------------------------------------
+
+local remove_enriched_ores_from_ev = settings.startup["lod-k2se-remove-enriched-ores-from-ev"]
+  and settings.startup["lod-k2se-remove-enriched-ores-from-ev"].value
+
+local function get_result_entry_amount(result)
+  if not result then return 0 end
+  if type(result.amount) == "number" then return result.amount end
+  if type(result[2]) == "number" then return result[2] end
+  if type(result.amount_min) == "number" and type(result.amount_max) == "number" then
+    return (result.amount_min + result.amount_max) * 0.5
+  end
+  if type(result.amount_min) == "number" then return result.amount_min end
+  if type(result.amount_max) == "number" then return result.amount_max end
+  return 0
+end
+
+local function find_result_index(results, item_name)
+  if not results then return nil end
+  for idx, r in pairs(results) do
+    local rname = r.name or r[1]
+    local rtype = r.type or "item"
+    if rtype == "item" and rname == item_name then
+      return idx
+    end
+  end
+  return nil
+end
+
+local function add_to_item_result_amount(results, idx, amount_to_add)
+  local r = results and results[idx]
+  if not r or amount_to_add == 0 then return end
+
+  local base = get_result_entry_amount(r)
+  local total = base + amount_to_add
+  r.type = r.type or "item"
+  r.amount = total
+  r.amount_min = nil
+  r.amount_max = nil
+  r.probability = nil
+  r[2] = nil
+end
+
+local function rewrite_ev_recipe_results(results)
+  if not results then return end
+
+  local mapping = {
+    ["kr-enriched-copper"] = { "copper-clump", "copper-chunk" },
+    ["kr-enriched-iron"] = { "iron-clump", "iron-chunk" },
+    ["kr-enriched-rare-metals"] = { "rare-metals-clump", "rare-metals-chunk" },
+  }
+
+  for enriched_name, targets in pairs(mapping) do
+    local enriched_idx = find_result_index(results, enriched_name)
+    if enriched_idx then
+      local enriched = results[enriched_idx]
+      local enriched_amount = get_result_entry_amount(enriched) * (enriched.probability or 1)
+      if enriched_amount > 0 then
+        local target_idx = find_result_index(results, targets[1]) or find_result_index(results, targets[2])
+        if target_idx then
+          add_to_item_result_amount(results, target_idx, enriched_amount)
+          table.remove(results, enriched_idx)
+        end
+      end
+    end
+  end
+end
+
+if remove_enriched_ores_from_ev then
+  for _, recipe in pairs(data.raw.recipe or {}) do
+    if recipe.normal or recipe.expensive then
+      if recipe.normal then
+        rewrite_ev_recipe_results(recipe.normal.results)
+      end
+      if recipe.expensive then
+        rewrite_ev_recipe_results(recipe.expensive.results)
+      end
+    else
+      rewrite_ev_recipe_results(recipe.results)
+    end
+  end
+end
+
+---------------------------------------
+-- Optional: early foundry (remove material science packs from foundry tech)
+---------------------------------------
+
+local early_foundry = settings.startup["lod-k2se-early-foundry"]
+  and settings.startup["lod-k2se-early-foundry"].value
+
+local function remove_tech_pack_by_name(unit_ingredients, pack_name)
+  if not unit_ingredients then return false end
+  local changed = false
+  for i = #unit_ingredients, 1, -1 do
+    local ing = unit_ingredients[i]
+    local name = ing.name or ing[1]
+    if name == pack_name then
+      table.remove(unit_ingredients, i)
+      changed = true
+    end
+  end
+  return changed
+end
+
+local function strip_material_science_packs_from_tech(tech)
+  if not tech or not tech.unit or not tech.unit.ingredients then return false end
+  local changed = false
+  local packs = {
+    "material-science-pack",
+    "se-material-science-pack-1",
+    "se-material-science-pack-2",
+    "se-material-science-pack-3",
+    "se-material-science-pack-4",
+  }
+  for _, pack_name in pairs(packs) do
+    if remove_tech_pack_by_name(tech.unit.ingredients, pack_name) then
+      changed = true
+    end
+  end
+  return changed
+end
+
+local function tech_unlocks_recipe(tech, recipe_name)
+  for _, effect in pairs(tech.effects or {}) do
+    if effect.type == "unlock-recipe" and effect.recipe == recipe_name then
+      return true
+    end
+  end
+  return false
+end
+
+if early_foundry then
+  -- Direct tech name path (vanilla SA).
+  if data.raw.technology and data.raw.technology["foundry"] then
+    strip_material_science_packs_from_tech(data.raw.technology["foundry"])
+  end
+
+  -- Fallback path for modpacks that rename/move foundry unlock.
+  for _, tech in pairs(data.raw.technology or {}) do
+    if tech_unlocks_recipe(tech, "foundry") then
+      strip_material_science_packs_from_tech(tech)
     end
   end
 end

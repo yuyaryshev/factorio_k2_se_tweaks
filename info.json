@@ -6,6 +6,6 @@
   "author": "LordOdin",
   "homepage": "none",
   "description": "Many tweaks to recipes and properties of Krastorio2 and Space Exploration - most will make things simpler (which is kind of unbalanced, but I want things this way).",
-  "dependencies": ["base >= 0.15.0","? Krastorio2 >= 0.0.1","? space-exploration >= 0.0.1"],
+  "dependencies": ["base >= 0.15.0","? Krastorio2 >= 0.0.1","? space-exploration >= 0.0.1","? sek2-classic >= 0.0.1"],
   "factorio_version": "2.0"
 } 
